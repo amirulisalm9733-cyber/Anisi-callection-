@@ -142,9 +142,9 @@
           </button>
 
           <button data-section="reviews">Reviews</button>
-          <button data-section="books">
-            Book creator
-          </button>
+          <button data-section="books">Books Store</button>
+          <button data-section="creator">Book Creator</button>
+          <button data-section="editor">Website Editor</button>
 
           <button data-section="settings">
             Store settings
@@ -820,10 +820,9 @@
         });
       }
 
-      // BOOKS: catalog records and manuscript drafts
+      // BOOKS: catalog records
       if (section === 'books') {
         const books = await get('books');
-        const drafts = await get('book_manuscripts');
         const products = await get('products');
         const h = s => String(s ?? '').replace(/[&<>"']/g, x => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
         c.innerHTML = `<h2>Books & PDF</h2>
@@ -840,14 +839,8 @@
           <label class="check"><input name="pdf_enabled" type="checkbox"> Allow PDF download</label>
           <button class="btn primary">Save book record</button><button type="button" id="bookReset">New record</button></form>
           <h3>Book records</h3>${books.map(b=>`<p>${h(products.find(p=>p.id===b.product_id)?.name||'Book')} · ${h(b.author)} <button data-book-edit="${h(b.id)}">Edit</button> <button data-book-del="${h(b.id)}">Delete record</button></p>`).join('')||'<p>No records yet.</p>'}
-          <h2>Book Creator</h2><p>Write chapters using one line per paragraph. Use # for a heading and **bold** for bold text. Export via the print dialog → Save as PDF.</p>
-          <form id="bookForm" class="admin-form"><input type="hidden" name="id">
-          <label>Title<input name="title" required></label><label>Author<input name="author"></label>
-          <label class="span2">Manuscript<textarea name="body" rows="14" required placeholder="# Chapter 1&#10;Your text here"></textarea></label>
-          <label class="span2">Optional illustration<input name="illustration" type="file" accept="image/*"></label>
-          <button class="btn primary">Save draft</button><button type="button" id="printBook">Print / Save PDF</button><button type="button" id="newDraft">New draft</button></form>
-          <h3>Saved drafts</h3>${drafts.map(d=>`<p>${h(d.title)} <button data-draft="${h(d.id)}">Open</button> <button data-draft-del="${h(d.id)}">Delete</button></p>`).join('')||'<p>No drafts yet.</p>'}`;
-        const rec = $('#bookRecord'), form = $('#bookForm');
+          `;
+        const rec = $('#bookRecord');
         let coverUrl = '', pdfPath = '', illustration = '';
         const upload = async (bucket,file) => {
           const path = crypto.randomUUID() + '-' + file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
@@ -871,18 +864,38 @@
           rec.elements.pdf_enabled.checked=!!x.pdf_enabled;coverUrl=x.cover_url||'';pdfPath=x.pdf_storage_path||'';rec.scrollIntoView();
         });
         c.querySelectorAll('[data-book-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this book record?'))return;const r=await sb.from('books').delete().eq('id',b.dataset.bookDel);if(r.error)return notice(r.error.message);renderSection();});
-        const readBody=()=>({body:form.elements.body.value,illustration});
+      }
+
+      if (section === 'creator') {
+        const drafts = await get('book_manuscripts');
+        const h = s => String(s ?? '').replace(/[&<>"']/g, x => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+        c.innerHTML = `<p>Write chapters using one line per paragraph. Use # for a heading and **bold** for bold text. Export via the print dialog → Save as PDF.</p>
+          <form id="bookForm" class="admin-form"><input type="hidden" name="id">
+          <label>Title<input name="title" required></label><label>Author<input name="author"></label>
+          <label class="span2">Manuscript<textarea name="body" rows="14" placeholder="# Chapter 1&#10;Your text here"></textarea></label>
+          <label class="span2">Upload existing PDF (optional)<input name="pdf" type="file" accept="application/pdf,.pdf"></label>
+          <label class="span2">Optional illustration<input name="illustration" type="file" accept="image/*"></label>
+          <button class="btn primary">Save draft</button><button type="button" id="printBook">Print / Save PDF</button><button type="button" id="newDraft">New draft</button></form>
+          <h3>Saved drafts</h3>${drafts.map(d=>`<p>${h(d.title)} <button data-draft="${h(d.id)}">Open</button> <button data-draft-del="${h(d.id)}">Delete</button></p>`).join('')||'<p>No drafts yet.</p>'}`;
+        const form = $('#bookForm');
+        let illustration = '', pdfPath = '';
+        const upload = async (bucket,file) => {
+          const path=crypto.randomUUID()+'-'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+          const r=await sb.storage.from(bucket).upload(path,file); if(r.error) throw r.error; return path;
+        };
+                const readBody=()=>({body:form.elements.body.value,illustration,pdfPath});
         form.onsubmit=async e=>{e.preventDefault();try{
           const f=new FormData(form), file=form.elements.illustration.files[0];
+          const pdf=form.elements.pdf.files[0]; if(pdf) pdfPath=await upload('book-files',pdf);
           if(file){const path=await upload('product-images',file);illustration=sb.storage.from('product-images').getPublicUrl(path).data.publicUrl;}
           const obj={title:f.get('title'),author:f.get('author'),content:JSON.stringify(readBody()),status:'draft',updated_at:new Date().toISOString()};
           const id=f.get('id');const r=id?await sb.from('book_manuscripts').update(obj).eq('id',id):await sb.from('book_manuscripts').insert(obj);if(r.error)throw r.error;notice('Draft saved');renderSection();
         }catch(err){notice(err.message)}};
-        $('#newDraft').onclick=()=>{form.reset();form.elements.id.value='';illustration='';};
+        $('#newDraft').onclick=()=>{form.reset();form.elements.id.value='';illustration='';pdfPath='';};
         c.querySelectorAll('[data-draft]').forEach(b=>b.onclick=()=>{
           const d=drafts.find(x=>x.id===b.dataset.draft);let content;try{content=JSON.parse(d.content)}catch{content={body:d.content}}
           if(!content||typeof content!=='object')content={body:d.content};
-          form.elements.id.value=d.id;form.elements.title.value=d.title;form.elements.author.value=d.author||'';form.elements.body.value=content.body||'';illustration=content.illustration||'';form.scrollIntoView();
+          form.elements.id.value=d.id;form.elements.title.value=d.title;form.elements.author.value=d.author||'';form.elements.body.value=content.body||'';illustration=content.illustration||'';pdfPath=content.pdfPath||'';form.scrollIntoView();
         });
         c.querySelectorAll('[data-draft-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete draft?'))return;const r=await sb.from('book_manuscripts').delete().eq('id',b.dataset.draftDel);if(r.error)return notice(r.error.message);renderSection();});
         $('#printBook').onclick=()=>{
@@ -894,6 +907,40 @@
           win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${h(title)}</title><style>@page{size:A5;margin:18mm}body{font:16px/1.6 Georgia,serif;color:#222}h1{text-align:center;margin-top:20%}h2{break-before:page}img{max-width:100%;max-height:70vh}p{overflow-wrap:anywhere}</style></head><body><h1>${h(title)}</h1><p style="text-align:center">${h(author)}</p>${src?`<img src="${h(src)}">`:''}${lines}</body></html>`);
           win.document.close();win.onload=()=>{win.focus();win.print();};
         };
+      }
+
+      if (section === 'editor') {
+        const {data:site,error}=await sb.from('site_settings').select('*').eq('id',1).maybeSingle();
+        if(error) throw error;
+        const v=site||{};
+        const h=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+        c.innerHTML=`<h2>Website Editor</h2><p>Change the storefront branding and homepage content.</p>
+          <form id="editorForm" class="admin-form">
+          <label>Store name<input name="brand_name" value="${h(v.brand_name||'Anisi Callection')}"></label>
+          <label>Brand tagline<input name="brand_tagline" value="${h(v.brand_tagline||'SHOP WITH CARE')}"></label>
+          <label>Logo image URL<input name="logo_url" value="${h(v.logo_url)}"></label>
+          <label>Upload logo<input name="logo_file" type="file" accept="image/*"></label>
+          <label>Hero banner image URL<input name="banner_url" value="${h(v.banner_url)}"></label>
+          <label>Upload banner<input name="banner_file" type="file" accept="image/*"></label>
+          <label>Hero heading<input name="hero_title" value="${h(v.hero_title||'Thoughtful choices. Beautiful living.')}"></label>
+          <label>Hero eyebrow<input name="hero_eyebrow" value="${h(v.hero_eyebrow||'WELCOME TO ANISI CALLECTION')}"></label>
+          <label class="span2">Hero description<textarea name="hero_text">${h(v.hero_text||'Explore books, clothing and carefully selected foods in one place.')}</textarea></label>
+          <label class="span2">About text<textarea name="about_text">${h(v.about_text)}</textarea></label>
+          <label class="span2">Announcement<input name="announcement" value="${h(v.announcement)}"></label>
+          <button class="btn primary span2">Save website content</button></form>`;
+        const form=$('#editorForm');
+        form.onsubmit=async e=>{e.preventDefault();try{
+          const f=new FormData(form),obj={id:1};
+          for(const k of ['brand_name','brand_tagline','logo_url','banner_url','hero_title','hero_eyebrow','hero_text','about_text','announcement']) obj[k]=f.get(k);
+          for(const [fileKey,urlKey] of [['logo_file','logo_url'],['banner_file','banner_url']]){
+            const file=form.elements[fileKey].files[0];if(!file)continue;
+            const path=crypto.randomUUID()+'-'+file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+            const r=await sb.storage.from('product-images').upload(path,file);if(r.error)throw r.error;
+            obj[urlKey]=sb.storage.from('product-images').getPublicUrl(path).data.publicUrl;
+          }
+          const r=await sb.from('site_settings').upsert(obj);if(r.error)throw r.error;
+          await window.ANISI.refresh();notice('Website content saved');
+        }catch(err){notice(err.message)}};
       }
 
       // STORE SETTINGS
