@@ -141,6 +141,7 @@
             Notices & banners
           </button>
 
+          <button data-section="reviews">Reviews</button>
           <button data-section="books">
             Book creator
           </button>
@@ -362,12 +363,17 @@
               >
             </label>
 
-            <label class="span2">
-              Image URL
-              <input
-                name="image_url"
-                placeholder="Paste a public image URL"
-              >
+            <label class="span2">Product photos (select multiple to add)
+              <input name="photos" type="file" accept="image/*" multiple>
+              <input name="image_url" type="hidden">
+              <input name="images" type="hidden">
+              <small id="photoPreview"></small>
+            </label>
+            <label class="span2">Variants (JSON: array of objects with label, price, stock)
+              <textarea name="variant_json" placeholder='[{"label":"M / Blue","price":500,"stock":10}]'></textarea>
+            </label>
+            <label class="span2">Product details (JSON: author, publisher, ingredients, expiry etc.)
+              <textarea name="metadata_json" placeholder='{"author":""}'></textarea>
             </label>
 
             <label class="span2">
@@ -436,6 +442,23 @@
           const f = new FormData(e.target);
           const id = f.get('id');
 
+          let variantList, metadata;
+          try {
+            variantList = JSON.parse(f.get('variant_json') || '[]');
+            metadata = JSON.parse(f.get('metadata_json') || '{}');
+            if (!Array.isArray(variantList) || !metadata || Array.isArray(metadata) || typeof metadata !== 'object') throw Error();
+          } catch { return notice('Invalid variants or product details JSON.'); }
+          const photos = JSON.parse(f.get('images') || '[]');
+          const submit = e.target.querySelector('button'); submit.disabled = true;
+          try {
+            for (const file of e.target.elements.photos.files) {
+              const path = crypto.randomUUID() + '-' + file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+              const upload = await sb.storage.from('product-images').upload(path,file);
+              if (upload.error) throw upload.error;
+              photos.push(sb.storage.from('product-images').getPublicUrl(path).data.publicUrl);
+            }
+          } catch (err) { submit.disabled = false; return notice(err.message); }
+          submit.disabled = false;
           const obj = {
             name: f.get('name'),
             name_bn: f.get('name_bn'),
@@ -447,7 +470,8 @@
             discount_percent: Number(
               f.get('discount_percent') || 0
             ),
-            image_url: f.get('image_url'),
+            image_url: photos[0] || f.get('image_url') || null,
+            images: photos, variants: {options: variantList}, metadata,
             description: f.get('description'),
             is_featured: f.has('is_featured'),
             is_active: f.has('is_active')
@@ -492,6 +516,10 @@
                 }
               });
 
+              form.elements.images.value = JSON.stringify(x.images || (x.image_url ? [x.image_url] : []));
+              form.elements.variant_json.value = JSON.stringify(x.variants?.options || [],null,2);
+              form.elements.metadata_json.value = JSON.stringify(x.metadata || {},null,2);
+              $('#photoPreview').textContent = (x.images || []).length + ' saved photos';
               form.scrollIntoView({
                 behavior: 'smooth'
               });
@@ -710,74 +738,29 @@
 
       // OFFERS
       if (section === 'offers') {
-
         const offers = await get('offers');
-
-        c.innerHTML = `
-          <h2>Special offers</h2>
-
-          <form id="offerForm" class="admin-form">
-
-            <label>
-              Title
-              <input name="title" required>
-            </label>
-
-            <label>
-              Discount %
-              <input name="discount_percent" type="number">
-            </label>
-
-            <label class="span2">
-              Description
-              <input name="description">
-            </label>
-
-            <label>
-              Expiry date
-              <input name="expires_at" type="date">
-            </label>
-
-            <button class="btn primary span2">
-              Create offer
-            </button>
-
-          </form>
-
-          ${offers.map(x => `
-            <p>
-              ${x.title} —
-              ${x.discount_percent || 0}%
-              ${x.is_active ? '(Active)' : '(Inactive)'}
-            </p>
-          `).join('')}
-        `;
-
-        $('#offerForm').onsubmit = async (e) => {
-
-          e.preventDefault();
-
-          const f = new FormData(e.target);
-
-          const r = await sb.from('offers').insert({
-            title: f.get('title'),
-            discount_percent: Number(
-              f.get('discount_percent') || 0
-            ),
-            description: f.get('description'),
-            expires_at: f.get('expires_at') || null,
-            is_active: true
-          });
-
-          if (r.error) {
-            return notice(r.error.message);
-          }
-
-          await window.ANISI.refresh();
-          renderSection();
+        c.innerHTML = `<h2>Special offers</h2><form id="offerForm" class="admin-form">
+          <input type="hidden" name="id"><label>Title<input name="title" required></label>
+          <label>Discount %<input name="discount_percent" type="number" min="0" max="100"></label>
+          <label>Description<input name="description"></label><label>Expiry date<input name="expires_at" type="date"></label>
+          <label><input type="checkbox" name="is_active" checked> Active</label>
+          <button class="btn primary span2">Save offer</button></form><div id="offerRows"></div>`;
+        const form = $('#offerForm'), rows = $('#offerRows');
+        offers.forEach(x => {
+          const row = document.createElement('p');
+          const label = document.createElement('span'); label.textContent = x.title+' — '+(x.discount_percent||0)+'% ';
+          const edit = document.createElement('button'); edit.textContent='Edit';
+          const del = document.createElement('button'); del.textContent='Delete';
+          edit.onclick=()=>{form.elements.id.value=x.id; form.elements.title.value=x.title; form.elements.description.value=x.description||''; form.elements.discount_percent.value=x.discount_percent||0; form.elements.expires_at.value=(x.expires_at||'').slice(0,10); form.elements.is_active.checked=x.is_active; form.scrollIntoView();};
+          del.onclick=async()=>{if(!confirm('Delete offer?'))return; const r=await sb.from('offers').delete().eq('id',x.id); if(r.error)return notice(r.error.message); await window.ANISI.refresh(); renderSection();};
+          row.append(label,edit,del); rows.append(row);
+        });
+        form.onsubmit=async e=>{e.preventDefault(); const f=new FormData(form), id=f.get('id');
+          const obj={title:f.get('title'),description:f.get('description'),discount_percent:Number(f.get('discount_percent')||0),expires_at:f.get('expires_at')||null,is_active:f.has('is_active')};
+          const r=id?await sb.from('offers').update(obj).eq('id',id):await sb.from('offers').insert(obj);
+          if(r.error)return notice(r.error.message); await window.ANISI.refresh(); renderSection();
         };
       }
-
 
       // NOTICES AND BANNERS
       if (section === 'banners') {
@@ -829,76 +812,89 @@
 
 
       
-      // BOOK CREATOR
-      if (section === 'books') {
-
-        c.innerHTML = `
-          <h2>Book creator / notepad</h2>
-
-          <p class="muted">
-            Write your manuscript and export it
-            as a Markdown file.
-          </p>
-
-          <form id="bookForm" class="admin-form">
-
-            <label class="span2">
-              Book title
-              <input name="title" required>
-            </label>
-
-            <label class="span2">
-              Author
-              <input name="author">
-            </label>
-
-            <label class="span2">
-              Manuscript
-              <textarea
-                name="body"
-                rows="12"
-                placeholder="# Chapter 1
-Write your book here..."
-              ></textarea>
-            </label>
-
-            <button class="btn primary span2">
-              Export manuscript (.md)
-            </button>
-
-          </form>
-        `;
-
-        $('#bookForm').onsubmit = (e) => {
-          e.preventDefault();
-
-          const f = new FormData(e.target);
-
-          const content =
-            `# ${f.get('title')}\n\n` +
-            `By ${f.get('author')}\n\n` +
-            `${f.get('body')}`;
-
-          const blob = new Blob(
-            [content],
-            { type: 'text/markdown' }
-          );
-
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-
-          a.href = url;
-          a.download =
-            (f.get('title') || 'book') + '.md';
-
-          a.click();
-
-          setTimeout(() => {
-            URL.revokeObjectURL(url);
-          }, 1000);
-        };
+      if (section === 'reviews') {
+        const reviews=await get('reviews'); c.innerHTML='<h2>Review moderation</h2><div id="reviewRows"></div>';
+        const rows=$('#reviewRows');
+        reviews.forEach(x=>{const row=document.createElement('p'); const label=document.createElement('span'); label.textContent=(x.customer_name||'Guest')+' · '+x.rating+'/5 · '+(x.review_text||'')+' '; row.append(label);
+          for(const [name,approved] of [['Approve',true],['Reject',false]]){const b=document.createElement('button');b.textContent=name;b.onclick=async()=>{const r=await sb.from('reviews').update({is_approved:approved}).eq('id',x.id);if(r.error)return notice(r.error.message);renderSection()};row.append(b)}rows.append(row);
+        });
       }
 
+      // BOOKS: catalog records and manuscript drafts
+      if (section === 'books') {
+        const books = await get('books');
+        const drafts = await get('book_manuscripts');
+        const products = await get('products');
+        const h = s => String(s ?? '').replace(/[&<>"']/g, x => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+        c.innerHTML = `<h2>Books & PDF</h2>
+          <p>Book records are linked to products. PDF files are stored separately.</p>
+          <form id="bookRecord" class="admin-form">
+          <input type="hidden" name="id">
+          <label>Book product<select name="product_id" required><option value="">Select product</option>${products.map(p=>`<option value="${h(p.id)}">${h(p.name)}</option>`).join('')}</select></label>
+          <label>Author<input name="author"></label><label>Publisher<input name="publisher"></label>
+          <label>Edition<input name="edition"></label><label>Language<input name="language"></label>
+          <label>PDF price<input name="pdf_price" type="number" min="0" step=".01" required></label>
+          <label>Printed book price<input name="original_price" type="number" min="0" step=".01" required></label>
+          <label>Cover image<input name="cover" type="file" accept="image/*"></label>
+          <label>PDF file<input name="pdf" type="file" accept="application/pdf,.pdf"></label>
+          <label class="check"><input name="pdf_enabled" type="checkbox"> Allow PDF download</label>
+          <button class="btn primary">Save book record</button><button type="button" id="bookReset">New record</button></form>
+          <h3>Book records</h3>${books.map(b=>`<p>${h(products.find(p=>p.id===b.product_id)?.name||'Book')} · ${h(b.author)} <button data-book-edit="${h(b.id)}">Edit</button> <button data-book-del="${h(b.id)}">Delete record</button></p>`).join('')||'<p>No records yet.</p>'}
+          <h2>Book Creator</h2><p>Write chapters using one line per paragraph. Use # for a heading and **bold** for bold text. Export via the print dialog → Save as PDF.</p>
+          <form id="bookForm" class="admin-form"><input type="hidden" name="id">
+          <label>Title<input name="title" required></label><label>Author<input name="author"></label>
+          <label class="span2">Manuscript<textarea name="body" rows="14" required placeholder="# Chapter 1&#10;Your text here"></textarea></label>
+          <label class="span2">Optional illustration<input name="illustration" type="file" accept="image/*"></label>
+          <button class="btn primary">Save draft</button><button type="button" id="printBook">Print / Save PDF</button><button type="button" id="newDraft">New draft</button></form>
+          <h3>Saved drafts</h3>${drafts.map(d=>`<p>${h(d.title)} <button data-draft="${h(d.id)}">Open</button> <button data-draft-del="${h(d.id)}">Delete</button></p>`).join('')||'<p>No drafts yet.</p>'}`;
+        const rec = $('#bookRecord'), form = $('#bookForm');
+        let coverUrl = '', pdfPath = '', illustration = '';
+        const upload = async (bucket,file) => {
+          const path = crypto.randomUUID() + '-' + file.name.replace(/[^a-zA-Z0-9._-]/g,'_');
+          const r = await sb.storage.from(bucket).upload(path,file); if(r.error) throw r.error; return path;
+        };
+        rec.onsubmit = async e => {
+          e.preventDefault(); const f = new FormData(rec); const btn=rec.querySelector('button'); btn.disabled=true;
+          try {
+            const cover=rec.elements.cover.files[0], pdf=rec.elements.pdf.files[0];
+            if(cover){const path=await upload('product-images',cover);coverUrl=sb.storage.from('product-images').getPublicUrl(path).data.publicUrl;}
+            if(pdf) pdfPath=await upload('book-files',pdf);
+            const obj={product_id:f.get('product_id'),author:f.get('author'),publisher:f.get('publisher'),edition:f.get('edition'),language:f.get('language'),pdf_price:Number(f.get('pdf_price')),original_price:Number(f.get('original_price')),pdf_enabled:f.has('pdf_enabled'),cover_url:coverUrl||null,pdf_storage_path:pdfPath||null};
+            const id=f.get('id');const r=id?await sb.from('books').update(obj).eq('id',id):await sb.from('books').insert(obj);if(r.error)throw r.error;
+            notice('Book record saved.');renderSection();
+          }catch(err){notice(err.message)}finally{btn.disabled=false;}
+        };
+        $('#bookReset').onclick=()=>{rec.reset();rec.elements.id.value='';coverUrl='';pdfPath='';};
+        c.querySelectorAll('[data-book-edit]').forEach(b=>b.onclick=()=>{
+          const x=books.find(v=>v.id===b.dataset.bookEdit);rec.reset();
+          for(const k of ['id','product_id','author','publisher','edition','language','pdf_price','original_price']) rec.elements[k].value=x[k]??'';
+          rec.elements.pdf_enabled.checked=!!x.pdf_enabled;coverUrl=x.cover_url||'';pdfPath=x.pdf_storage_path||'';rec.scrollIntoView();
+        });
+        c.querySelectorAll('[data-book-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete this book record?'))return;const r=await sb.from('books').delete().eq('id',b.dataset.bookDel);if(r.error)return notice(r.error.message);renderSection();});
+        const readBody=()=>({body:form.elements.body.value,illustration});
+        form.onsubmit=async e=>{e.preventDefault();try{
+          const f=new FormData(form), file=form.elements.illustration.files[0];
+          if(file){const path=await upload('product-images',file);illustration=sb.storage.from('product-images').getPublicUrl(path).data.publicUrl;}
+          const obj={title:f.get('title'),author:f.get('author'),content:JSON.stringify(readBody()),status:'draft',updated_at:new Date().toISOString()};
+          const id=f.get('id');const r=id?await sb.from('book_manuscripts').update(obj).eq('id',id):await sb.from('book_manuscripts').insert(obj);if(r.error)throw r.error;notice('Draft saved');renderSection();
+        }catch(err){notice(err.message)}};
+        $('#newDraft').onclick=()=>{form.reset();form.elements.id.value='';illustration='';};
+        c.querySelectorAll('[data-draft]').forEach(b=>b.onclick=()=>{
+          const d=drafts.find(x=>x.id===b.dataset.draft);let content;try{content=JSON.parse(d.content)}catch{content={body:d.content}}
+          if(!content||typeof content!=='object')content={body:d.content};
+          form.elements.id.value=d.id;form.elements.title.value=d.title;form.elements.author.value=d.author||'';form.elements.body.value=content.body||'';illustration=content.illustration||'';form.scrollIntoView();
+        });
+        c.querySelectorAll('[data-draft-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete draft?'))return;const r=await sb.from('book_manuscripts').delete().eq('id',b.dataset.draftDel);if(r.error)return notice(r.error.message);renderSection();});
+        $('#printBook').onclick=()=>{
+          const title=form.elements.title.value,author=form.elements.author.value,body=form.elements.body.value;
+          if(!title.trim()){notice('Enter a title first.');return;}
+          const win=window.open('','_blank');if(!win)return notice('Allow the print window to open.');
+          const file=form.elements.illustration.files[0];const src=file?URL.createObjectURL(file):illustration;
+          const lines=body.split('\n').map(line=>{const m=line.match(/^(#{1,3})\s+(.*)$/);if(m)return `<h${m[1].length+1}>${h(m[2])}</h${m[1].length+1}>`;return `<p>${h(line).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')||'&nbsp;'}</p>`}).join('');
+          win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${h(title)}</title><style>@page{size:A5;margin:18mm}body{font:16px/1.6 Georgia,serif;color:#222}h1{text-align:center;margin-top:20%}h2{break-before:page}img{max-width:100%;max-height:70vh}p{overflow-wrap:anywhere}</style></head><body><h1>${h(title)}</h1><p style="text-align:center">${h(author)}</p>${src?`<img src="${h(src)}">`:''}${lines}</body></html>`);
+          win.document.close();win.onload=()=>{win.focus();win.print();};
+        };
+      }
 
       // STORE SETTINGS
       if (section === 'settings') {
