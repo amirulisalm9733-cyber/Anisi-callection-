@@ -211,3 +211,6 @@ values(1,'919883196018',true,'emerald') on conflict(id) do nothing;
 
 -- IMPORTANT: create an Auth user in Supabase Dashboard, then add its UUID:
 -- insert into public.admins(user_id,display_name) values ('YOUR-AUTH-USER-UUID','Anisur Rahmani');
+
+-- Website Editor fields (also usable on an existing installation)
+alter table public.site_settings add column if not exists brand_name text, add column if not exists brand_tagline text, add column if not exists logo_url text, add column if not exists banner_url text, add column if not exists hero_title text, add column if not exists hero_text text, add column if not exists hero_eyebrow text;
