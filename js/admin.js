@@ -871,12 +871,13 @@
         const h = s => String(s ?? '').replace(/[&<>"']/g, x => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
         c.innerHTML = `<p>Write chapters using one line per paragraph. Use # for a heading and **bold** for bold text. Export via the print dialog → Save as PDF.</p>
           <form id="bookForm" class="admin-form"><input type="hidden" name="id">
-          <label>Title<input name="title" required></label><label>Author<input name="author"></label>
+          <label>Title<input name="title" required></label><label>Author<input name="author"></label><label>Category (write your own)<input name="category" placeholder="e.g. Islamic, Story, Education"></label>
           <label class="span2">Manuscript<textarea name="body" rows="14" placeholder="# Chapter 1&#10;Your text here"></textarea></label>
-          <label class="span2">Upload existing PDF (optional)<input name="pdf" type="file" accept="application/pdf,.pdf"></label>
+          <label class="span2">Upload PDF file<input name="pdf" type="file" accept="application/pdf,.pdf"></label>
+          <label><input name="download_enabled" type="checkbox" checked> Allow PDF download</label><label><input name="publish" type="checkbox"> Publish to PDF Books Library</label>
           <label class="span2">Optional illustration<input name="illustration" type="file" accept="image/*"></label>
           <button class="btn primary">Save draft</button><button type="button" id="printBook">Print / Save PDF</button><button type="button" id="newDraft">New draft</button></form>
-          <h3>Saved drafts</h3>${drafts.map(d=>`<p>${h(d.title)} <button data-draft="${h(d.id)}">Open</button> <button data-draft-del="${h(d.id)}">Delete</button></p>`).join('')||'<p>No drafts yet.</p>'}`;
+          <h3>Saved drafts</h3>${drafts.map(d=>`<p>${h(d.title)} · ${h(d.category||'Uncategorized')} · ${h(d.status||'draft')} <button data-draft="${h(d.id)}">Open</button> <button data-draft-del="${h(d.id)}">Delete</button></p>`).join('')||'<p>No drafts yet.</p>'}`;
         const form = $('#bookForm');
         let illustration = '', pdfPath = '';
         const upload = async (bucket,file) => {
@@ -888,14 +889,14 @@
           const f=new FormData(form), file=form.elements.illustration.files[0];
           const pdf=form.elements.pdf.files[0]; if(pdf) pdfPath=await upload('book-files',pdf);
           if(file){const path=await upload('product-images',file);illustration=sb.storage.from('product-images').getPublicUrl(path).data.publicUrl;}
-          const obj={title:f.get('title'),author:f.get('author'),content:JSON.stringify(readBody()),status:'draft',updated_at:new Date().toISOString()};
+          const obj={title:f.get('title'),author:f.get('author'),category:f.get('category'),content:JSON.stringify(readBody()),pdf_storage_path:pdfPath||null,download_enabled:f.has('download_enabled'),status:f.has('publish')?'published':'draft',updated_at:new Date().toISOString()};
           const id=f.get('id');const r=id?await sb.from('book_manuscripts').update(obj).eq('id',id):await sb.from('book_manuscripts').insert(obj);if(r.error)throw r.error;notice('Draft saved');renderSection();
         }catch(err){notice(err.message)}};
         $('#newDraft').onclick=()=>{form.reset();form.elements.id.value='';illustration='';pdfPath='';};
         c.querySelectorAll('[data-draft]').forEach(b=>b.onclick=()=>{
           const d=drafts.find(x=>x.id===b.dataset.draft);let content;try{content=JSON.parse(d.content)}catch{content={body:d.content}}
           if(!content||typeof content!=='object')content={body:d.content};
-          form.elements.id.value=d.id;form.elements.title.value=d.title;form.elements.author.value=d.author||'';form.elements.body.value=content.body||'';illustration=content.illustration||'';pdfPath=content.pdfPath||'';form.scrollIntoView();
+          form.elements.id.value=d.id;form.elements.title.value=d.title;form.elements.author.value=d.author||'';form.elements.category.value=d.category||'';form.elements.body.value=content.body||'';form.elements.download_enabled.checked=d.download_enabled!==false;form.elements.publish.checked=d.status==='published';illustration=content.illustration||'';pdfPath=d.pdf_storage_path||content.pdfPath||'';form.scrollIntoView();
         });
         c.querySelectorAll('[data-draft-del]').forEach(b=>b.onclick=async()=>{if(!confirm('Delete draft?'))return;const r=await sb.from('book_manuscripts').delete().eq('id',b.dataset.draftDel);if(r.error)return notice(r.error.message);renderSection();});
         $('#printBook').onclick=()=>{
