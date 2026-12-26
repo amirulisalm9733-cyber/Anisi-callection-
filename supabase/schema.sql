@@ -126,6 +126,9 @@ create table if not exists public.book_manuscripts (
   title text not null,
   author text,
   content text,
+  category text,
+  pdf_storage_path text,
+  download_enabled boolean default true,
   status text default 'draft',
   created_at timestamptz default now(),
   updated_at timestamptz default now()
@@ -166,6 +169,9 @@ drop policy if exists "Public read settings" on public.site_settings;
 create policy "Public read settings" on public.site_settings for select using (true);
 drop policy if exists "Public read approved reviews" on public.reviews;
 create policy "Public read approved reviews" on public.reviews for select using (is_approved=true or public.is_store_admin());
+
+drop policy if exists "Public read published PDF books" on public.book_manuscripts;
+create policy "Public read published PDF books" on public.book_manuscripts for select using (status='published' or public.is_store_admin());
 
 -- Admin all access
 do $$ declare t text; begin
@@ -214,3 +220,11 @@ values(1,'919883196018',true,'emerald') on conflict(id) do nothing;
 
 -- Website Editor fields (also usable on an existing installation)
 alter table public.site_settings add column if not exists brand_name text, add column if not exists brand_tagline text, add column if not exists logo_url text, add column if not exists banner_url text, add column if not exists hero_title text, add column if not exists hero_text text, add column if not exists hero_eyebrow text;
+
+-- Public visitors may read only PDF objects linked to a published book.
+drop policy if exists "Public read published book PDF objects" on storage.objects;
+create policy "Public read published book PDF objects" on storage.objects for select using (bucket_id='book-files' and exists (select 1 from public.book_manuscripts b where b.pdf_storage_path=name and b.status='published'));
+-- Migration for existing databases
+alter table public.book_manuscripts add column if not exists category text;
+alter table public.book_manuscripts add column if not exists pdf_storage_path text;
+alter table public.book_manuscripts add column if not exists download_enabled boolean default true;
