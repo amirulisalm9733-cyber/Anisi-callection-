@@ -1,0 +1,1 @@
+alter table public.site_settings add column if not exists brand_name text, add column if not exists brand_tagline text, add column if not exists logo_url text, add column if not exists banner_url text, add column if not exists hero_title text, add column if not exists hero_text text, add column if not exists hero_eyebrow text;
